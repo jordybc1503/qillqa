@@ -63,3 +63,18 @@ The first time, Tailscale asks you to enable "Serve" on your tailnet. If you cha
 python test_browser.py              # checklists in Chromium (any python with playwright; skips without it)
 claude mcp list                     # qillqa should show "Connected"
 ```
+
+## Shared HTTP mode (one process for every Claude session)
+
+Registered as stdio, every Claude Code session spawns its own copy of this server. To run **one**
+process that all sessions share, start it over streamable HTTP and register it by URL:
+
+```bash
+MCP_TRANSPORT=streamable-http MCP_PORT=47402 .venv/bin/python server.py
+claude mcp add -s user --transport http qillqa http://127.0.0.1:47402/mcp
+```
+
+It binds to `127.0.0.1` only and runs stateless, so restarting it doesn't break open sessions.
+Without `MCP_TRANSPORT` it stays on stdio, exactly as before.
+
+Slow tools (`search`, `export_page`, `start_server`) run in a worker thread, so one long call doesn't stall the other sessions.
