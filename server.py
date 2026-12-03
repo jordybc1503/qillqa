@@ -11,6 +11,7 @@ the MCP handshake and webui.py imports it.
 """
 from __future__ import annotations
 
+import anyio
 import asyncio
 import base64
 import contextlib
@@ -49,6 +50,15 @@ DATA_DIR = "_data"  # reserved segment: <page>/_data/<table>.json serves the row
 URL = f"http://{HOST}:{PORT}"
 
 mcp = FastMCP("qillqa")
+
+def _in_thread(fn):
+    """Run a slow sync tool in a worker thread: a shared HTTP server would otherwise stall
+    every session's calls while it runs (FastMCP runs sync tools on the event loop)."""
+    @functools.wraps(fn)
+    async def run(*args, **kwargs):
+        return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+    return run
+
 
 
 # ---------------------------------------------------------------- pages
@@ -440,6 +450,7 @@ def list_pages(path: str = "") -> str:
 
 
 @mcp.tool()
+@_in_thread
 def search(query: str, limit: int = 10, path: str = "") -> str:
     """Semantic search (by meaning, in any language) across qillqa pages.
     Every folder can act as a project: pass `path` (e.g. 'agent-trez') to
@@ -809,6 +820,7 @@ def live_ui() -> str:
 
 
 @mcp.tool()
+@_in_thread
 def start_server() -> str:
     """Start the local qillqa web server (browse and search pages) and return its URL."""
     return _dump(start)
@@ -824,6 +836,7 @@ def _export(path: str, subpages: bool, out: str) -> dict:
 
 
 @mcp.tool()
+@_in_thread
 def export_page(path: str, subpages: bool = False, out: str = "") -> str:
     """Export a page to ONE self-contained .html file that opens on any device, even offline
     (double click, WhatsApp, e-mail): its photos, videos, 3D models and scripts, plus the CDN
@@ -847,4 +860,10 @@ def stop_server() -> str:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    # stdio by default (one process per client). MCP_TRANSPORT=streamable-http runs ONE server
+    # shared by every Claude session, on 127.0.0.1:MCP_PORT, stateless (survives restarts).
+    transport = os.environ.get("MCP_TRANSPORT", "stdio")
+    if transport != "stdio":
+        mcp.settings.port = int(os.environ.get("MCP_PORT", mcp.settings.port))
+        mcp.settings.stateless_http = True
+    mcp.run(transport=transport)
